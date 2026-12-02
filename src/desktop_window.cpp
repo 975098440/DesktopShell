@@ -115,6 +115,15 @@ void DesktopWindow::buildTray() {
         dlg.exec();
     });
 
+    QAction* search = menu->addAction(QStringLiteral("搜索文件..."));
+    connect(search, &QAction::triggered, this, [this] { m_view->startSearch(); });
+
+    QAction* newGroup = menu->addAction(QStringLiteral("新建分组..."));
+    connect(newGroup, &QAction::triggered, this,
+            [this] { m_view->createCustomGroup(); });
+
+    menu->addSeparator();
+
     QAction* autoStart = menu->addAction(QStringLiteral("开机自启动"));
     autoStart->setCheckable(true);
     autoStart->setChecked(AutoStart::isEnabled());

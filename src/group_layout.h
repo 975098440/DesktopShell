@@ -15,6 +15,16 @@
  */
 class GroupLayout {
 public:
+    // 缩放手柄：只开放左右下三条边及其相邻角，避免和标题栏拖动冲突
+    enum ResizeHandle {
+        NoHandle    = 0,
+        HandleLeft  = 1,
+        HandleRight = 2,
+        HandleBottom = 4,
+        HandleBottomLeft  = HandleLeft | HandleBottom,
+        HandleBottomRight = HandleRight | HandleBottom
+    };
+
     struct Viewport {
         QSize size;
         int margin = desktop::kMargin;
@@ -23,6 +33,7 @@ public:
         int cellH  = desktop::kCellH;
         int pad    = desktop::kGroupPad;
         int titleH = desktop::kGroupTitleH;
+        int rowH   = desktop::kListRowH;
         int maxCols = 4;
     };
 
@@ -41,4 +52,11 @@ public:
                        const Viewport& vp);
 
     static QRect pinButtonRect(const desktop::Group& g);
+    // 刷新按钮：仅 refreshable 分组返回有效矩形，其余为空矩形
+    static QRect refreshButtonRect(const desktop::Group& g);
+
+    // 命中缩放手柄（点在分组边缘 7px 内）
+    static int resizeHandleAt(const desktop::Group& g, const QPoint& pos);
+    // 分组最小尺寸：保证内容不被裁切
+    static QSize minimumSize(const desktop::Group& g, const Viewport& vp);
 };

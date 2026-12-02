@@ -83,3 +83,115 @@ public:
     // 供注册表判断配置中是否有关键词
     static bool hasConfiguredKeywords();
 };
+
+// ---------------------------------------------------------------- 热搜来源
+// 把网络热搜作为虚拟分组展示：每个平台一个分组。
+// 热搜条目以 "hot://<platform>/<rank>" 作为 path，链接存于 name 之外的 payload。
+// 来源只读：不接受把本地图标拖入，也不改写归属。
+class HotSearchGroupSource : public IGroupSource {
+public:
+    QString id() const override;
+
+    QVector<desktop::GroupSpec> specs() const override;
+    bool owns(const desktop::GroupSpec& spec,
+              const desktop::Item& item) const override;
+    bool acceptsDrop() const override;
+    void assign(const QString& path, const QString& specId,
+                desktop::Overrides& overrides) const override;
+    void reset(const QString& path,
+               desktop::Overrides& overrides) const override;
+
+    static QString specIdFor(const QString& platform);
+    static QString itemPath(const QString& platform, int rank);
+    static QString platformFromItemPath(const QString& path);
+};
+
+// ---------------------------------------------------------------- 最近记录来源
+// 两个只读虚拟分组：最近打开的文件 / 最近打开的文件夹。
+// 条目 path 为 "recent://files/<md5>" 或 "recent://folders/<md5>"，
+// url 存真实本地路径，单击由视图打开。
+class RecentGroupSource : public IGroupSource {
+public:
+    QString id() const override;
+
+    QVector<desktop::GroupSpec> specs() const override;
+    bool owns(const desktop::GroupSpec& spec,
+              const desktop::Item& item) const override;
+    bool acceptsDrop() const override;
+    void assign(const QString& path, const QString& specId,
+                desktop::Overrides& overrides) const override;
+    void reset(const QString& path,
+               desktop::Overrides& overrides) const override;
+
+    static QString specIdFor(const QString& kind);   // kind: files / folders
+    static QString itemPath(const QString& kind, const QString& target);
+    static QString kindFromItemPath(const QString& path);
+};
+
+// ---------------------------------------------------------------- 音乐来源
+// 只读虚拟分组：显示当前播放器正在播放的曲目。
+class MusicGroupSource : public IGroupSource {
+public:
+    QString id() const override;
+
+    QVector<desktop::GroupSpec> specs() const override;
+    bool owns(const desktop::GroupSpec& spec,
+              const desktop::Item& item) const override;
+    bool acceptsDrop() const override;
+    void assign(const QString& path, const QString& specId,
+                desktop::Overrides& overrides) const override;
+    void reset(const QString& path,
+               desktop::Overrides& overrides) const override;
+
+    static QString specId();
+    static QString itemPath();
+};
+
+// ---------------------------------------------------------------- 交互式搜索来源
+// 用户输入关键词后生成的只读虚拟分组："搜索: <关键词>"。
+// 条目 path 为 "query://result/<rank>"，url 存真实文件，单击直接打开。
+// 关键词为空时不产生分组，因此不影响默认桌面。
+class InteractiveSearchSource : public IGroupSource {
+public:
+    QString id() const override;
+    QVector<desktop::GroupSpec> specs() const override;
+    bool owns(const desktop::GroupSpec& spec,
+              const desktop::Item& item) const override;
+    bool acceptsDrop() const override;
+    void assign(const QString& path, const QString& specId,
+                desktop::Overrides& overrides) const override;
+    void reset(const QString& path,
+               desktop::Overrides& overrides) const override;
+
+    void setKeyword(const QString& keyword) { m_keyword = keyword; }
+    QString keyword() const { return m_keyword; }
+
+    static QString specId();
+    static QString itemPath(int rank);
+
+private:
+    QString m_keyword;
+};
+
+// ---------------------------------------------------------------- 自定义分组来源
+// 与分类分组同类：网格排布、接受拖入、按路径覆盖持久化。
+// 分组名称保存在 ini 的 [customGroups] names；归属由通用 groupOverrides 记录。
+class CustomGroupSource : public IGroupSource {
+public:
+    QString id() const override;
+    QVector<desktop::GroupSpec> specs() const override;
+    bool owns(const desktop::GroupSpec& spec,
+              const desktop::Item& item) const override;
+    bool acceptsDrop() const override;
+    void assign(const QString& path, const QString& specId,
+                desktop::Overrides& overrides) const override;
+    void reset(const QString& path,
+               desktop::Overrides& overrides) const override;
+
+    static QString specIdFor(const QString& name);
+    static QStringList names();
+    static bool add(const QString& name);
+    static bool rename(const QString& specId, const QString& newName);
+    static void remove(const QString& specId);
+    static bool isCustomSpec(const QString& specId);
+};

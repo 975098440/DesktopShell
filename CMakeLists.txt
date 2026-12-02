@@ -23,6 +23,11 @@ add_executable(DesktopShell WIN32
     src/autostart.cpp
     src/shell_utils.cpp
     src/wallpaper_settings.cpp
+    src/hot_search.cpp
+    src/recent_items.cpp
+    src/music_watcher.cpp
+    G:/shared/include/Tools/Logger.h
+    G:/leetcode1/Tools/src/Logger.cpp
     src/native_desktop.h
     src/desktop_window.h
     src/desktop_view.h
@@ -34,13 +39,20 @@ add_executable(DesktopShell WIN32
     src/autostart.h
     src/shell_utils.h
     src/wallpaper_settings.h
+    src/hot_search.h
+    src/recent_items.h
+    src/music_watcher.h
 )
 
-target_include_directories(DesktopShell PRIVATE src)
+target_include_directories(DesktopShell PRIVATE
+    src
+    G:/shared/include
+    G:/shared/include/Tools
+)
 
 target_link_libraries(DesktopShell PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets
-    shell32 user32 ole32 shlwapi
+    shell32 user32 ole32 shlwapi winhttp advapi32
 )
 
 if(MSVC)

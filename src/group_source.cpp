@@ -1,4 +1,7 @@
 #include "group_source.h"
+#include "hot_search.h"
+#include "recent_items.h"
+#include "music_watcher.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -201,4 +204,306 @@ void SearchGroupSource::assign(const QString&, const QString&,
 
 void SearchGroupSource::reset(const QString&,
                               desktop::Overrides&) const {
+}
+
+// ================================================================ 热搜来源
+QString HotSearchGroupSource::id() const {
+    return QStringLiteral("hotsearch");
+}
+
+QString HotSearchGroupSource::specIdFor(const QString& platform) {
+    return QStringLiteral("hot/%1").arg(platform);
+}
+
+QString HotSearchGroupSource::itemPath(const QString& platform, int rank) {
+    return QStringLiteral("hot://%1/%2").arg(platform).arg(rank);
+}
+
+QString HotSearchGroupSource::platformFromItemPath(const QString& path) {
+    if (!path.startsWith(QLatin1String("hot://"))) return QString();
+    const QString rest = path.mid(6);
+    return rest.section(QLatin1Char('/'), 0, 0);
+}
+
+QVector<desktop::GroupSpec> HotSearchGroupSource::specs() const {
+    QVector<desktop::GroupSpec> out;
+    if (!HotSearchFetcher::isEnabled()) return out;
+
+    const QStringList platforms = HotSearchFetcher::configuredPlatforms();
+    out.reserve(platforms.size());
+    for (const QString& p : platforms) {
+        desktop::GroupSpec s;
+        s.id = specIdFor(p);
+        s.sourceId = id();
+        s.title = HotSearchFetcher::platformTitle(p);
+        s.color = QColor(HotSearchFetcher::platformColor(p));
+        s.payload = p;
+        out.append(s);
+    }
+    return out;
+}
+
+bool HotSearchGroupSource::owns(const desktop::GroupSpec& spec,
+                                const desktop::Item& item) const {
+    const QString platform = spec.payload.toString();
+    return platformFromItemPath(item.path) == platform;
+}
+
+bool HotSearchGroupSource::acceptsDrop() const {
+    return false;   // 热搜是网络只读数据，不接受本地图标归类
+}
+
+void HotSearchGroupSource::assign(const QString&, const QString&,
+                                  desktop::Overrides&) const {
+}
+
+void HotSearchGroupSource::reset(const QString&, desktop::Overrides&) const {
+}
+
+// ================================================================ 最近记录来源
+QString RecentGroupSource::id() const {
+    return QStringLiteral("recent");
+}
+
+QString RecentGroupSource::specIdFor(const QString& kind) {
+    return QStringLiteral("recent/%1").arg(kind);
+}
+
+QString RecentGroupSource::itemPath(const QString& kind, const QString& target) {
+    const QByteArray hash = QCryptographicHash::hash(
+        target.toUtf8(), QCryptographicHash::Md5);
+    return QStringLiteral("recent://%1/%2")
+        .arg(kind, QString::fromLatin1(hash.toHex()));
+}
+
+QString RecentGroupSource::kindFromItemPath(const QString& path) {
+    if (!path.startsWith(QLatin1String("recent://"))) return QString();
+    return path.mid(9).section(QLatin1Char('/'), 0, 0);
+}
+
+QVector<desktop::GroupSpec> RecentGroupSource::specs() const {
+    QVector<desktop::GroupSpec> out;
+    if (!RecentFetcher::isEnabled()) return out;
+
+    struct Def { const char* kind; const char* title; QColor color; };
+    static const Def defs[] = {
+        { "files",   "最近打开的文件", QColor(124, 179, 255) },
+        { "folders", "最近打开的文件夹", QColor(255, 183, 77) }
+    };
+    for (const Def& d : defs) {
+        const QString kind = QString::fromLatin1(d.kind);
+        desktop::GroupSpec s;
+        s.id = specIdFor(kind);
+        s.sourceId = id();
+        s.title = QString::fromUtf8(d.title);
+        s.color = d.color;
+        s.payload = kind;
+        out.append(s);
+    }
+    return out;
+}
+
+bool RecentGroupSource::owns(const desktop::GroupSpec& spec,
+                             const desktop::Item& item) const {
+    return kindFromItemPath(item.path) == spec.payload.toString();
+}
+
+bool RecentGroupSource::acceptsDrop() const {
+    return false;   // 最近记录是系统维护的只读视图
+}
+
+void RecentGroupSource::assign(const QString&, const QString&,
+                               desktop::Overrides&) const {
+}
+
+void RecentGroupSource::reset(const QString&, desktop::Overrides&) const {
+}
+
+// ================================================================ 音乐来源
+QString MusicGroupSource::id() const {
+    return QStringLiteral("music");
+}
+
+QString MusicGroupSource::specId() {
+    return QStringLiteral("music/nowplaying");
+}
+
+QString MusicGroupSource::itemPath() {
+    return QStringLiteral("music://nowplaying");
+}
+
+QVector<desktop::GroupSpec> MusicGroupSource::specs() const {
+    QVector<desktop::GroupSpec> out;
+    if (!MusicWatcher::isEnabled()) return out;
+
+    desktop::GroupSpec s;
+    s.id = specId();
+    s.sourceId = id();
+    s.title = QStringLiteral("正在播放");
+    s.color = QColor(236, 64, 122);
+    s.payload = QStringLiteral("nowplaying");
+    out.append(s);
+    return out;
+}
+
+bool MusicGroupSource::owns(const desktop::GroupSpec& spec,
+                            const desktop::Item& item) const {
+    return spec.id == specId() && item.path == itemPath();
+}
+
+bool MusicGroupSource::acceptsDrop() const {
+    return false;
+}
+
+void MusicGroupSource::assign(const QString&, const QString&,
+                              desktop::Overrides&) const {
+}
+
+void MusicGroupSource::reset(const QString&, desktop::Overrides&) const {
+}
+
+// ================================================================ 交互式搜索来源
+QString InteractiveSearchSource::id() const {
+    return QStringLiteral("query");
+}
+
+QString InteractiveSearchSource::specId() {
+    return QStringLiteral("query/result");
+}
+
+QString InteractiveSearchSource::itemPath(int rank) {
+    return QStringLiteral("query://result/%1").arg(rank);
+}
+
+QVector<desktop::GroupSpec> InteractiveSearchSource::specs() const {
+    QVector<desktop::GroupSpec> out;
+    if (m_keyword.trimmed().isEmpty()) return out;
+
+    desktop::GroupSpec s;
+    s.id = specId();
+    s.sourceId = id();
+    s.title = QStringLiteral("搜索: %1").arg(m_keyword.trimmed());
+    s.color = QColor(102, 187, 106);
+    s.payload = m_keyword.trimmed();
+    out.append(s);
+    return out;
+}
+
+bool InteractiveSearchSource::owns(const desktop::GroupSpec& spec,
+                                    const desktop::Item& item) const {
+    return spec.id == specId()
+        && item.path.startsWith(QLatin1String("query://"));
+}
+
+bool InteractiveSearchSource::acceptsDrop() const {
+    return false;   // 搜索结果随关键词实时变化，不接受手动改归属
+}
+
+void InteractiveSearchSource::assign(const QString&, const QString&,
+                                     desktop::Overrides&) const {
+}
+
+void InteractiveSearchSource::reset(const QString&, desktop::Overrides&) const {
+}
+
+// ================================================================ 自定义分组来源
+QString CustomGroupSource::id() const {
+    return QStringLiteral("custom");
+}
+
+QString CustomGroupSource::specIdFor(const QString& name) {
+    const QByteArray hash = QCryptographicHash::hash(
+        name.toUtf8(), QCryptographicHash::Md5);
+    return QStringLiteral("custom/") + QString::fromLatin1(hash.toHex());
+}
+
+bool CustomGroupSource::isCustomSpec(const QString& specId) {
+    return specId.startsWith(QLatin1String("custom/"));
+}
+
+QStringList CustomGroupSource::names() {
+    QSettings s(settingsFile(), QSettings::IniFormat);
+    return s.value(QStringLiteral("customGroups/names"), QStringList())
+            .toStringList();
+}
+
+QVector<desktop::GroupSpec> CustomGroupSource::specs() const {
+    QVector<desktop::GroupSpec> out;
+    static const QColor palette[] = {
+        QColor(124, 179, 255), QColor(255, 202, 40),
+        QColor(129, 212, 250), QColor(206, 147, 216),
+        QColor(102, 187, 106), QColor(255, 138, 128)
+    };
+    int i = 0;
+    for (const QString& name : names()) {
+        if (name.trimmed().isEmpty()) continue;
+        desktop::GroupSpec s;
+        s.id = specIdFor(name);
+        s.sourceId = id();
+        s.title = name;
+        s.color = palette[i % (sizeof(palette) / sizeof(palette[0]))];
+        s.payload = name;
+        out.append(s);
+        ++i;
+    }
+    return out;
+}
+
+bool CustomGroupSource::owns(const desktop::GroupSpec&,
+                             const desktop::Item&) const {
+    return false;   // 自定义分组的初始成员为空，只靠用户拖入的覆盖归属
+}
+
+bool CustomGroupSource::acceptsDrop() const {
+    return true;    // 与分类分组同类：允许拖入、右键"移动到分组"
+}
+
+void CustomGroupSource::assign(const QString& path, const QString& specId,
+                               desktop::Overrides& overrides) const {
+    overrides.insert(path, specId);
+}
+
+void CustomGroupSource::reset(const QString& path,
+                              desktop::Overrides& overrides) const {
+    overrides.remove(path);
+}
+
+bool CustomGroupSource::add(const QString& name) {
+    const QString clean = name.trimmed();
+    if (clean.isEmpty()) return false;
+    QStringList list = names();
+    if (list.contains(clean)) return false;
+    list.append(clean);
+    QSettings s(settingsFile(), QSettings::IniFormat);
+    s.setValue(QStringLiteral("customGroups/names"), list);
+    s.sync();
+    return true;
+}
+
+bool CustomGroupSource::rename(const QString& specId, const QString& newName) {
+    const QString clean = newName.trimmed();
+    if (clean.isEmpty() || specIdFor(clean) == specId) return false;
+
+    QStringList list = names();
+    int index = -1;
+    for (int i = 0; i < list.size(); ++i) {
+        if (specIdFor(list[i]) == specId) { index = i; break; }
+    }
+    if (index < 0 || list.contains(clean)) return false;
+
+    list[index] = clean;
+    QSettings s(settingsFile(), QSettings::IniFormat);
+    s.setValue(QStringLiteral("customGroups/names"), list);
+    s.sync();
+    return true;
+}
+
+void CustomGroupSource::remove(const QString& specId) {
+    QStringList list;
+    for (const QString& name : names()) {
+        if (specIdFor(name) != specId) list.append(name);
+    }
+    QSettings s(settingsFile(), QSettings::IniFormat);
+    s.setValue(QStringLiteral("customGroups/names"), list);
+    s.sync();
 }
