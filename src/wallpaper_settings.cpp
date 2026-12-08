@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMovie>
 #include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -50,38 +51,20 @@ void WallpaperManager::saveConfig(const Config& cfg) {
 }
 
 bool WallpaperManager::apply(const QString& imagePath, int style) {
+    Q_UNUSED(style);
     if (imagePath.isEmpty()) return false;
+    if (!QFileInfo::exists(imagePath)) return false;
 
-    const QImage img(imagePath);
-    if (img.isNull()) return false;
-
-    // SystemParametersInfoW 对 BMP 最稳定；PNG/JPG 先转成 BMP。
-    const QString bmpPath = QCoreApplication::applicationDirPath()
-                          + QLatin1String("/wallpaper_cache.bmp");
-    if (!img.save(bmpPath, "BMP")) return false;
-
-    int styleValue = 10;   // Fill
-    bool tile = false;
-    switch (style) {
-    case 1:  styleValue = 6;  break;  // Fit
-    case 2:  styleValue = 2;  break;  // Stretch
-    case 3:  styleValue = 0; tile = true; break;  // Tile
-    case 4:  styleValue = 0;  break;  // Center
-    default: styleValue = 10; break;  // Fill
+    // 只做可解码校验；GIF 由 QMovie 解析，QImage 读首帧即可，静态图正常解码。
+    // 关键：此处绝不调用 SystemParametersInfoW、不写 HKCU\Control Panel\Desktop。
+    // Windows 原生桌面壁纸由用户自己控制，桌面壳只在自己的窗口里绘制背景。
+    const QString suffix = QFileInfo(imagePath).suffix().toLower();
+    if (suffix == QLatin1String("gif") || suffix == QLatin1String("apng")
+        || suffix == QLatin1String("mng")) {
+        QMovie probe(imagePath);
+        return probe.isValid();
     }
-
-    QSettings reg(QLatin1String("HKEY_CURRENT_USER\\Control Panel\\Desktop"),
-                  QSettings::NativeFormat);
-    reg.setValue(QLatin1String("WallpaperStyle"), QString::number(styleValue));
-    reg.setValue(QLatin1String("TileWallpaper"), tile ? QLatin1String("1")
-                                                      : QLatin1String("0"));
-    reg.sync();
-
-    const QString nativePath = QDir::toNativeSeparators(bmpPath);
-    const wchar_t* p = reinterpret_cast<const wchar_t*>(nativePath.utf16());
-    return ::SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0,
-                                   const_cast<wchar_t*>(p),
-                                   SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+    return !QImage(imagePath).isNull();
 }
 
 WallpaperSettingsDialog::WallpaperSettingsDialog(QWidget* parent) : QDialog(parent) {
@@ -117,7 +100,7 @@ WallpaperSettingsDialog::WallpaperSettingsDialog(QWidget* parent) : QDialog(pare
     m_styleCombo->setCurrentIndex(qBound(0, cfg.style, m_styleCombo->count() - 1));
     form->addRow(QStringLiteral("显示方式:"), m_styleCombo);
 
-    m_autoApply = new QCheckBox(QStringLiteral("启动时自动应用该壁纸"), this);
+    m_autoApply = new QCheckBox(QStringLiteral("启动时自动加载该背景（不影响 Windows 壁纸）"), this);
     m_autoApply->setChecked(cfg.autoApply);
     form->addRow(QString(), m_autoApply);
 
@@ -129,6 +112,10 @@ WallpaperSettingsDialog::WallpaperSettingsDialog(QWidget* parent) : QDialog(pare
     m_preview->setFrameShape(QFrame::StyledPanel);
     m_preview->setText(QStringLiteral("（未选择图片）"));
     root->addWidget(m_preview, 1);
+
+    m_tip = new QLabel(this);
+    m_tip->setWordWrap(true);
+    root->addWidget(m_tip);
     updatePreview();
 
     auto* buttons = new QDialogButtonBox(this);
@@ -159,19 +146,47 @@ void WallpaperSettingsDialog::chooseFile() {
 }
 
 void WallpaperSettingsDialog::updatePreview() {
+    // 切换路径时先停掉上一张 GIF，避免多个 QMovie 同时跑。
+    if (m_previewMovie) {
+        m_previewMovie->stop();
+        m_preview->setMovie(nullptr);
+        delete m_previewMovie;
+        m_previewMovie = nullptr;
+    }
+
     const QString path = m_pathEdit->text().trimmed();
     if (path.isEmpty() || !QFileInfo::exists(path)) {
         m_preview->setText(QStringLiteral("（未选择图片）"));
+        m_tip->setText(QStringLiteral("支持静态图片与 GIF 动图。"));
         return;
     }
+
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == QLatin1String("gif") || suffix == QLatin1String("apng")
+        || suffix == QLatin1String("mng")) {
+        auto* movie = new QMovie(path, QByteArray(), this);
+        if (movie->isValid()) {
+            m_previewMovie = movie;
+            m_previewMovie->setScaledSize(m_preview->size() - QSize(8, 8));
+            m_preview->setMovie(m_previewMovie);
+            m_previewMovie->start();
+            m_tip->setText(QStringLiteral(
+                "GIF 动图：仅在桌面壳内逐帧播放，不会修改 Windows 桌面壁纸。"));
+            return;
+        }
+        delete movie;
+    }
+
     QPixmap pm(path);
     if (pm.isNull()) {
         m_preview->setText(QStringLiteral("（无法预览该图片）"));
+        m_tip->setText(QStringLiteral("不支持的图片格式，请换一张试试。"));
         return;
     }
     m_preview->setPixmap(pm.scaled(m_preview->size() - QSize(8, 8),
                                    Qt::KeepAspectRatio,
                                    Qt::SmoothTransformation));
+    m_tip->setText(QStringLiteral("静态图片：仅作为桌面壳背景显示，不修改 Windows 桌面壁纸。"));
 }
 
 bool WallpaperSettingsDialog::applyCurrent() const {
@@ -194,6 +209,8 @@ bool WallpaperSettingsDialog::applyCurrent() const {
                              QStringLiteral("设置壁纸失败，请换一张图片试试。"));
         return false;
     }
+    // applyCurrent 是 const 成员函数，信号是非 const 的，这里显式去掉 const。
+    emit const_cast<WallpaperSettingsDialog*>(this)->wallpaperApplied();
     return true;
 }
 
@@ -203,7 +220,12 @@ void WallpaperSettingsDialog::onApplyClicked() {
 
 void WallpaperSettingsDialog::resizeEvent(QResizeEvent* event) {
     QDialog::resizeEvent(event);
-    updatePreview();
+    if (m_previewMovie) {
+        // 只改缩放尺寸，不重建 QMovie，避免动画从头播放。
+        m_previewMovie->setScaledSize(m_preview->size() - QSize(8, 8));
+    } else {
+        updatePreview();
+    }
 }
 
 void WallpaperSettingsDialog::showEvent(QShowEvent* event) {

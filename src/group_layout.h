@@ -5,22 +5,28 @@
 #include <QHash>
 #include <QPoint>
 #include <QRect>
+#include <QSet>
 #include <QSize>
 
 /**
  * 纯布局引擎：把分组与图标排到画布上。
  *
  * 只依赖通用模型，不依赖 QWidget 或具体分组类型，便于独立测试与复用。
- * 固定分组严格还原保存位置，未固定分组自动排版并避开已占用区域。
+ * 布局是无序的自由摆放：只要保存过位置就原样还原，不再自动重排或避让；
+ * 只有首次出现、没有保存位置的分组才找一个空闲网格。
  */
 class GroupLayout {
 public:
-    // 缩放手柄：只开放左右下三条边及其相邻角，避免和标题栏拖动冲突
+    // 缩放手柄：四个角 + 左/右/下三条边。上边缘只开放两个角，
+    // 避免整条标题栏都变成缩放区、抢走分组拖动。
     enum ResizeHandle {
         NoHandle    = 0,
         HandleLeft  = 1,
         HandleRight = 2,
         HandleBottom = 4,
+        HandleTop    = 8,
+        HandleTopLeft     = HandleLeft | HandleTop,
+        HandleTopRight    = HandleRight | HandleTop,
         HandleBottomLeft  = HandleLeft | HandleBottom,
         HandleBottomRight = HandleRight | HandleBottom
     };
@@ -51,9 +57,23 @@ public:
                        const QHash<QString, QPoint>& positions,
                        const Viewport& vp);
 
+    // 只重排指定分组：用于缩放、折叠、跨组移动后的局部更新。
+    // 已有保存位置时严格还原；没有保存位置时才使用当前位置兜底。
+    static void layoutOne(desktop::Group& g,
+                          QVector<desktop::Item>& items,
+                          const QHash<QString, QPoint>& positions,
+                          const Viewport& vp);
+
     static QRect pinButtonRect(const desktop::Group& g);
+    // 设置分组背景按钮：所有分组都有，位于图钉左侧
+    static QRect backgroundButtonRect(const desktop::Group& g);
     // 刷新按钮：仅 refreshable 分组返回有效矩形，其余为空矩形
     static QRect refreshButtonRect(const desktop::Group& g);
+    // 音乐控制按钮：仅 sourceId=="music" 的分组返回有效矩形。
+    // index: 0=上一首 1=播放暂停 2=下一首
+    static QRect mediaButtonRect(const desktop::Group& g, int index);
+    // 折叠按钮：所有分组都有，位于标题栏按钮组最左侧
+    static QRect foldButtonRect(const desktop::Group& g);
 
     // 命中缩放手柄（点在分组边缘 7px 内）
     static int resizeHandleAt(const desktop::Group& g, const QPoint& pos);

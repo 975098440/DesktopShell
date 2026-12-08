@@ -6,6 +6,9 @@
 #include "shell_utils.h"
 #include "autostart.h"
 #include "wallpaper_settings.h"
+#include "group_settings.h"
+#include "settings_dialog.h"
+#include "logger_adapter.h"
 
 #include <QVBoxLayout>
 #include <QSystemTrayIcon>
@@ -19,6 +22,7 @@
 #include <QCloseEvent>
 #include <QStyle>
 #include <QFileInfo>
+#include <QDateTime>
 #include <QDebug>
 
 DesktopWindow::DesktopWindow(QWidget* parent) : QWidget(parent) {
@@ -41,6 +45,10 @@ DesktopWindow::DesktopWindow(QWidget* parent) : QWidget(parent) {
     buildTray();
     setupWatcher();
 
+    // 条目级通知：拿到具体变更的文件，交给视图做增量更新。
+    connect(&m_dirWatcher, &DesktopDirWatcher::itemsChanged,
+            this, &DesktopWindow::onShellItemsChanged);
+
     connect(m_view, &DesktopView::exitRequested, this, &DesktopWindow::quit);
 
     // 图标布局变更时同步自启状态到托盘菜单
@@ -60,6 +68,12 @@ DesktopWindow::DesktopWindow(QWidget* parent) : QWidget(parent) {
     m_refreshTimer->setInterval(400);
     connect(m_refreshTimer, &QTimer::timeout, this, &DesktopWindow::refreshIcons);
 
+    // 条目级通知在 250ms 内合并：一次"另存为"会产生 CREATE+UPDATE+RENAME 多个事件
+    m_shellApplyTimer = new QTimer(this);
+    m_shellApplyTimer->setSingleShot(true);
+    m_shellApplyTimer->setInterval(250);
+    connect(m_shellApplyTimer, &QTimer::timeout, this, &DesktopWindow::flushShellChanges);
+
     // 定时同步几何（多显示器/分辨率变化）
     m_geometryTimer = new QTimer(this);
     m_geometryTimer->setInterval(3000);
@@ -75,6 +89,7 @@ DesktopWindow::DesktopWindow(QWidget* parent) : QWidget(parent) {
 }
 
 DesktopWindow::~DesktopWindow() {
+    m_dirWatcher.stop();
     detachFromDesktop();
 }
 
@@ -109,9 +124,13 @@ void DesktopWindow::buildTray() {
     QAction* refresh = menu->addAction(QStringLiteral("刷新桌面"));
     connect(refresh, &QAction::triggered, this, &DesktopWindow::refreshIcons);
 
-    QAction* wallpaper = menu->addAction(QStringLiteral("设置壁纸..."));
-    connect(wallpaper, &QAction::triggered, this, [this] {
-        WallpaperSettingsDialog dlg(this);
+    QAction* settings = menu->addAction(QStringLiteral("设置..."));
+    connect(settings, &QAction::triggered, this, [this] {
+        SettingsDialog dlg(this);
+        connect(&dlg, &SettingsDialog::applied, this,
+                [this] { m_view->applySettings(); });
+        connect(&dlg, &SettingsDialog::wallpaperApplied, this,
+                [this] { m_view->applyWallpaperBackground(); });
         dlg.exec();
     });
 
@@ -154,8 +173,38 @@ void DesktopWindow::setupWatcher() {
         if (!d.isEmpty() && QFileInfo::exists(d)) m_watcher->addPath(d);
     }
 
-    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this,
-            [this] { m_refreshTimer->start(); });
+    // 目录级信号作为兜底：Shell 条目通知漏掉的事件（例如某些 Explorer 操作）
+    // 仍会由它触发全量 reload。但 Shell 通知已经处理过的变更会在 1 秒内抑制
+    // 这里的全量刷新，避免一次操作触发两次重建。
+    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        if (QDateTime::currentMSecsSinceEpoch() - m_lastShellNotifyMs < 1000) return;
+        m_refreshTimer->start();
+    });
+}
+
+void DesktopWindow::setupDirWatcher() {
+    m_dirWatcher.start({ ShellUtils::userDesktopDir(),
+                         ShellUtils::publicDesktopDir() });
+}
+
+void DesktopWindow::onShellItemsChanged(const QStringList& paths) {
+    m_lastShellNotifyMs = QDateTime::currentMSecsSinceEpoch();
+    if (paths.isEmpty()) {
+        m_refreshTimer->start();
+        return;
+    }
+    for (const QString& p : paths) {
+        if (!m_pendingShellPaths.contains(p, Qt::CaseInsensitive))
+            m_pendingShellPaths.append(p);
+    }
+    m_shellApplyTimer->start();
+}
+
+void DesktopWindow::flushShellChanges() {
+    if (m_pendingShellPaths.isEmpty()) return;
+    LOG_INFO << "桌面条目增量更新 paths=" << m_pendingShellPaths.size();
+    m_view->applyShellChanges(m_pendingShellPaths);
+    m_pendingShellPaths.clear();
 }
 
 void DesktopWindow::refreshIcons() {
@@ -177,6 +226,7 @@ void DesktopWindow::syncGeometry() {
 void DesktopWindow::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     applyTrayOnlyStyle();
+    setupDirWatcher();
     syncGeometry();
     // 此时布局才真正把 QListWidget 撑满，必须在这之后重新排版图标，
     // 否则构造函数里 reload() 时视图还是默认的 100x30，图标全被裁掉。

@@ -2,6 +2,7 @@
 #include "hot_search.h"
 #include "recent_items.h"
 #include "music_watcher.h"
+#include "group_settings.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -283,14 +284,17 @@ QString RecentGroupSource::kindFromItemPath(const QString& path) {
 
 QVector<desktop::GroupSpec> RecentGroupSource::specs() const {
     QVector<desktop::GroupSpec> out;
-    if (!RecentFetcher::isEnabled()) return out;
+    const bool filesOn = GroupSettings::recentFilesEnabled();
+    const bool foldersOn = GroupSettings::recentFoldersEnabled();
+    if (!filesOn && !foldersOn) return out;
 
-    struct Def { const char* kind; const char* title; QColor color; };
-    static const Def defs[] = {
-        { "files",   "最近打开的文件", QColor(124, 179, 255) },
-        { "folders", "最近打开的文件夹", QColor(255, 183, 77) }
+    struct Def { const char* kind; const char* title; QColor color; bool enabled; };
+    const Def defs[] = {
+        { "files",   "最近打开的文件", QColor(124, 179, 255), filesOn },
+        { "folders", "最近打开的文件夹", QColor(255, 183, 77), foldersOn }
     };
     for (const Def& d : defs) {
+        if (!d.enabled) continue;
         const QString kind = QString::fromLatin1(d.kind);
         desktop::GroupSpec s;
         s.id = specIdFor(kind);
@@ -429,6 +433,7 @@ QStringList CustomGroupSource::names() {
 
 QVector<desktop::GroupSpec> CustomGroupSource::specs() const {
     QVector<desktop::GroupSpec> out;
+    if (!GroupSettings::customGroupsEnabled()) return out;
     static const QColor palette[] = {
         QColor(124, 179, 255), QColor(255, 202, 40),
         QColor(129, 212, 250), QColor(206, 147, 216),
@@ -443,6 +448,7 @@ QVector<desktop::GroupSpec> CustomGroupSource::specs() const {
         s.title = name;
         s.color = palette[i % (sizeof(palette) / sizeof(palette[0]))];
         s.payload = name;
+        s.showEmpty = true;   // 空分组也必须可见，否则新建后看不到
         out.append(s);
         ++i;
     }

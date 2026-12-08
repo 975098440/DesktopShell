@@ -10,6 +10,7 @@
 #include <QSettings>
 
 #include "logger_adapter.h"
+#include "media_controller.h"
 
 namespace {
 
@@ -128,7 +129,10 @@ QStringList MusicWatcher::playerProcesses() {
 
 int MusicWatcher::intervalMs() {
     QSettings s(settingsFile(), QSettings::IniFormat);
-    return qBound(1000, s.value(QLatin1String("musicGroup/intervalMs"), 3000).toInt(),
+    // 切歌计时起点是"检测到切歌"的时刻，检测间隔越大，歌词起步越晚。
+    // 3 秒间隔平均滞后 1.5 秒，用户能明显感觉到歌词慢半拍。
+    // poll() 只是枚举窗口读标题（实测 0~1ms），500ms 一次开销可忽略。
+    return qBound(250, s.value(QLatin1String("musicGroup/intervalMs"), 500).toInt(),
                   60000);
 }
 
@@ -153,4 +157,8 @@ void MusicWatcher::focusWindow(quintptr hwnd) {
     ::ShowWindow(h, SW_RESTORE);
     ::BringWindowToTop(h);
     ::SetForegroundWindow(h);
+}
+
+bool MusicWatcher::isPlaying() {
+    return MediaController::hasPlayingSession();
 }

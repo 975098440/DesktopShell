@@ -35,6 +35,9 @@ private:
     HWND findWorkerW() const;
     void hideNativeIcons();
     void showNativeIcons();
+    // 确保系统任务栏（主屏 + 副屏）始终可见。
+    // 桌面壳只接管桌面图标层，绝不能顺带把任务栏一起藏掉。
+    void ensureTaskbarVisible();
 
 private:
     HWND m_ourWindow = nullptr;
@@ -46,3 +49,7 @@ private:
 // 供本模块内部使用的窗口枚举回调
 BOOL CALLBACK enumWindowsProc(HWND hwnd, LPARAM lParam);
 BOOL CALLBACK enumChildProc(HWND hwnd, LPARAM lParam);
+
+// 供独立守护进程调用：把当前所有 Explorer 桌面图标列表恢复显示。
+// 纯 Win32 实现，不依赖 NativeDesktop 实例，可在任何进程里调用。
+void restoreNativeIconsFromAnyProcess();

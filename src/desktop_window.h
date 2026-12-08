@@ -3,6 +3,9 @@
 #include <QWidget>
 
 #include "native_desktop.h"
+#include "desktop_dir_watcher.h"
+
+#include <QStringList>
 
 class DesktopView;
 class QSystemTrayIcon;
@@ -26,10 +29,13 @@ private slots:
     void refreshIcons();
     void syncGeometry();
     void quit();
+    void onShellItemsChanged(const QStringList& paths);
+    void flushShellChanges();
 
 private:
     void buildTray();
     void setupWatcher();
+    void setupDirWatcher();
     void applyTrayOnlyStyle();
 
 private:
@@ -38,4 +44,8 @@ private:
     QFileSystemWatcher* m_watcher  = nullptr;
     QTimer*             m_refreshTimer = nullptr;
     QTimer*             m_geometryTimer = nullptr;
+    DesktopDirWatcher   m_dirWatcher;
+    QTimer*             m_shellApplyTimer = nullptr;  // 合并连续的条目级通知
+    QStringList         m_pendingShellPaths;
+    qint64              m_lastShellNotifyMs = 0;       // 抑制紧随其后的目录级兜底
 };

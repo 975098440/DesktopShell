@@ -1,5 +1,7 @@
 #pragma once
 
+#include "visual_theme.h"
+
 #include <QColor>
 #include <QFont>
 #include <QHash>
@@ -20,18 +22,19 @@
 namespace desktop {
 
 // ---------------------------------------------------------------- 尺寸常量
-constexpr int kCellW       = 108;
-constexpr int kCellH       = 118;
+// 统一从 ui_theme 取视觉尺度，保证卡片/控件/间距遵循同一套 8px 栅格。
+constexpr int kCellW       = ui::kCellWidth;
+constexpr int kCellH       = ui::kCellHeight;
 constexpr int kMargin      = 16;
-constexpr int kIconSize    = 64;
-constexpr int kLabelH      = 34;
-constexpr int kGroupPad    = 14;
-constexpr int kGroupTitleH = 38;   // 略高的标题栏，容纳胶囊计数与圆形按钮
-constexpr int kGroupRadius = 12;   // 卡片圆角（Bento 玻璃卡片）
-constexpr int kGroupGap    = 16;
+constexpr int kIconSize    = ui::kIconSize;
+constexpr int kLabelH      = ui::kLabelHeight;
+constexpr int kGroupPad    = ui::kCardPadding;
+constexpr int kGroupTitleH = ui::kHeaderHeight;
+constexpr int kGroupRadius = ui::kCardRadius;
+constexpr int kGroupGap    = ui::kCardGap;
 constexpr int kGroupMinW   = 250;
-constexpr int kListRowH    = 34;   // 列表型分组（如热搜）的单行高度
-constexpr int kListGroupW  = 460;  // 列表型分组的默认宽度
+constexpr int kListRowH    = ui::kListRowHeight;
+constexpr int kListGroupW  = ui::kListGroupWidth;
 constexpr int kResizeMargin = 7;   // 分组边缘可拖拽调整大小的感应宽度
 constexpr int kMaxAutoRows  = 3;   // 网格分组自动高度上限（行数），超出靠滚动
 constexpr int kMaxAutoList  = 6;   // 列表分组自动高度上限（条目数），超出靠滚动
@@ -69,6 +72,9 @@ struct GroupSpec {
     QString  title;      // 显示标题
     QColor   color;      // 主题色
     QVariant payload;    // 来源自定义数据（分类=索引，搜索=关键词）
+    // 即使没有任何条目也要显示出来（自定义分组刚建好时为空，必须可见才能拖入文件）。
+    // 默认 false：分类等来源的空分组不占位，避免桌面铺满空卡片。
+    bool     showEmpty = false;
 };
 
 // 分组运行时实例：规格 + 成员 + 布局状态

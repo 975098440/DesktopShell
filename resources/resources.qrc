@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="DesktopView.qml">DesktopView.qml</file>
+    </qresource>
+</RCC>

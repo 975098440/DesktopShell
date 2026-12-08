@@ -1,6 +1,9 @@
 #include "native_desktop.h"
 
 #include <QDebug>
+#include <QCoreApplication>
+#include <QProcess>
+#include <QStringList>
 
 namespace {
 
@@ -31,6 +34,47 @@ BOOL CALLBACK enumChildProc(HWND hwnd, LPARAM lParam) {
         return FALSE;
     }
     return TRUE;
+}
+
+// 枚举主/副屏任务栏窗口，发现被隐藏就恢复显示。
+static BOOL CALLBACK showTaskbarProc(HWND hwnd, LPARAM lParam) {
+    wchar_t cls[128] = {};
+    ::GetClassNameW(hwnd, cls, 128);
+    const bool isTray = ::lstrcmpW(cls, L"Shell_TrayWnd") == 0 ||
+                        ::lstrcmpW(cls, L"Shell_SecondaryTrayWnd") == 0;
+    if (!isTray) return TRUE;
+
+    int* restored = reinterpret_cast<int*>(lParam);
+    if (!::IsWindowVisible(hwnd)) {
+        ::ShowWindow(hwnd, SW_SHOW);
+        ++(*restored);
+    }
+    return TRUE;
+}
+
+// 枚举所有包含 SHELLDLL_DefView 的顶层窗口（Progman / WorkerW），
+// 把里面的 SysListView32 全部恢复显示。不依赖任何缓存句柄。
+static BOOL CALLBACK restoreIconsProc(HWND hwnd, LPARAM lParam) {
+    int* shown = reinterpret_cast<int*>(lParam);
+    HWND defView = ::FindWindowExW(hwnd, nullptr, L"SHELLDLL_DefView", nullptr);
+    if (!defView) return TRUE;
+    HWND listView = nullptr;
+    ::EnumChildWindows(defView, enumChildProc, reinterpret_cast<LPARAM>(&listView));
+    if (listView && ::IsWindow(listView)) {
+        ::ShowWindow(listView, SW_SHOW);
+        ++(*shown);
+    }
+    return TRUE;
+}
+
+void restoreNativeIconsFromAnyProcess() {
+    int shown = 0;
+    ::EnumWindows(restoreIconsProc, reinterpret_cast<LPARAM>(&shown));
+    if (shown == 0) {
+        // 兜底：EnumWindows 没命中时直接找 Progman
+        HWND progman = ::FindWindowW(L"Progman", nullptr);
+        if (progman) restoreIconsProc(progman, reinterpret_cast<LPARAM>(&shown));
+    }
 }
 
 NativeDesktop::NativeDesktop(QObject* parent) : QObject(parent) {
@@ -82,6 +126,14 @@ void NativeDesktop::showNativeIcons() {
     }
 }
 
+void NativeDesktop::ensureTaskbarVisible() {
+    int restored = 0;
+    ::EnumWindows(showTaskbarProc, reinterpret_cast<LPARAM>(&restored));
+    if (restored > 0) {
+        qInfo() << "[NativeDesktop] 已恢复被隐藏的系统任务栏，数量=" << restored;
+    }
+}
+
 bool NativeDesktop::attach(HWND ourWindow) {
     if (!ourWindow) return false;
 
@@ -91,8 +143,13 @@ bool NativeDesktop::attach(HWND ourWindow) {
         return false;
     }
 
-    // 1) 隐藏原生图标
+    // 1) 隐藏原生图标（只动图标列表，绝不动任务栏）
     hideNativeIcons();
+
+    // 1.5) 明确恢复系统任务栏：桌面壳只接管图标层。
+    // 某些环境下 explorer 重启 / 层级重建会让任务栏被连带隐藏，
+    // 接管时主动确认一次，保证开始菜单/托盘始终可用。
+    ensureTaskbarVisible();
 
     // 2) 不做 SetParent（会触发 Qt::Tool 的 SaveBits 离屏绘制，内容不落屏）。
     //    窗口标志里的 WindowStaysOnBottomHint 让它保持在普通窗口底层，
@@ -100,6 +157,18 @@ bool NativeDesktop::attach(HWND ourWindow) {
 
     m_ourWindow = ourWindow;
     m_attached = true;
+
+    // 启动独立守护进程：调试器停止 / 崩溃 / 任务管理器杀进程时，
+    // 本进程内的 aboutToQuit / 析构都不会执行，只有外部进程能恢复图标。
+    // 守护进程只等本进程句柄变为有信号，然后恢复桌面图标并自行退出。
+    const QString exePath = QCoreApplication::applicationFilePath();
+    if (!exePath.isEmpty()) {
+        QProcess::startDetached(
+            exePath,
+            QStringList{ QStringLiteral("--restore-watchdog"),
+                         QString::number(::GetCurrentProcessId()) });
+    }
+
     qInfo() << "[NativeDesktop] 已接管桌面，原生图标已隐藏";
     return true;
 }
@@ -107,7 +176,9 @@ bool NativeDesktop::attach(HWND ourWindow) {
 void NativeDesktop::detach() {
     if (!m_attached) return;
 
-    showNativeIcons();
+    // 不用缓存的 m_listView：explorer 可能在运行期间重启过，缓存句柄已失效。
+    // 重新枚举所有 DefView，保证真正把可见的图标列表恢复出来。
+    restoreNativeIconsFromAnyProcess();
 
     // 从桌面层摘下来，恢复成普通顶层窗口，避免退出时残留
     m_attached = false;
@@ -118,6 +189,9 @@ void NativeDesktop::detach() {
 
 void NativeDesktop::tick() {
     if (!m_attached) return;
+
+    // 持续守护任务栏：一旦被 explorer 重启 / 其他程序藏掉就恢复。
+    ensureTaskbarVisible();
 
     HWND current = findDesktopListView();
 

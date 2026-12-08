@@ -9,6 +9,7 @@ struct NowPlaying {
     QString  title;
     QString  player;
     quintptr hwnd = 0;
+    bool     playing = true;   // 由 SMTC 读取的播放状态；未知时按播放处理
 
     bool valid() const { return hwnd != 0 && !title.isEmpty(); }
 };
@@ -34,4 +35,7 @@ public:
 
     // 单击曲目时把对应播放器窗口置前
     static void focusWindow(quintptr hwnd);
+
+    // 从 SMTC 读取当前是否有会话正在播放（用于歌词暂停/续播）
+    static bool isPlaying();
 };
